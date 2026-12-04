@@ -4,6 +4,7 @@
 // verbatim from the single-file plugin.
 #pragma once
 
+#include "build_fingerprint.hpp"
 #include "constants.hpp"
 #include "settings_groups.hpp"
 
@@ -246,6 +247,16 @@ struct BurnoutProbeState final {
 
 constexpr std::size_t kDiagnosticThreadSlots = 8;
 
+// Why the render-side guard let the chase pose through, or refused it. The
+// camera still asks ChaseCameraGuardAllows(), which is this selection reduced
+// to a boolean; the trace prints the reason so a refusal is not a mystery.
+enum ChaseGuardReason : std::uint8_t {
+  kChaseGuardAllow = 0,
+  kChaseGuardDenyCineCamera = 1,
+  kChaseGuardDenyLiveTag = 2,
+  kChaseGuardDenyPublishedTag = 3,
+};
+
 struct Diagnostics final {
   std::atomic<std::uint64_t> snap_by_reason[kSnapReasonCount]{};
   std::atomic<std::uint64_t> yaw_source_switches{};
@@ -253,6 +264,10 @@ struct Diagnostics final {
   std::atomic<std::uint64_t> view_read_torn{};
   std::atomic<std::uint64_t> detour_calls{};
   std::atomic<std::uint64_t> detour_calls_window{};
+  // Entry count of the CalcSceneViewInitOptions detour. The view-point detour
+  // already counts into `detour_calls`; both are needed to tell "the hooks are
+  // installed but never called" from "only one of the two is reached".
+  std::atomic<std::uint64_t> scene_detour_calls{};
   // Active view but no published pose: the frame the game camera shows through.
   std::atomic<std::uint64_t> detour_no_publish{};
   // 2.1.0 game-thread path. `view_applies` counts every GetViewPoint call the
@@ -352,6 +367,23 @@ struct Diagnostics final {
   // ticks once per frame on this build, so this is also the frame interval.
   std::atomic<std::uint64_t> tick_interval_min_ns{};
   std::atomic<std::uint64_t> tick_interval_max_ns{};
+};
+
+// Throttle and change detection for the temporary build-verification trace
+// (diagnostic_trace.cpp). Game thread only, so no atomics: the trace reads the
+// counters and never writes one.
+struct DiagnosticTraceState final {
+  bool first_line_done{};
+  double next_line_elapsed{};
+  bool last_version_gate{};
+  std::uint8_t last_profile_state{};
+  // BuildFingerprintState: 0 unknown, 1 verified, 2 unverified.
+  std::uint8_t last_build_state{};
+  std::uint8_t last_resolve_state{};
+  bool last_vehicle_present{};
+  bool last_vehicle_known{};
+  bool last_view_active{};
+  std::uint8_t last_guard{};
 };
 
 // ---------------------------------------------------------------------------
@@ -474,6 +506,21 @@ struct VehicleRuntime final {
   std::uint8_t logged_profile_state{0xFF};
   std::atomic_bool version_gate{};
 
+  // PE fingerprint of the running HTGame.exe (build_fingerprint.cpp). It is
+  // computed once, on the first gate evaluation, and cached: the Game tick
+  // never does file or header I/O again. `fingerprint_known` distinguishes
+  // "never read" from "read and unverified", and `fingerprint_attempts`
+  // bounds the retries of a failed read.
+  BuildFingerprintState fingerprint_state{kBuildFingerprintUnknown};
+  std::uint8_t fingerprint_attempts{};
+  bool fingerprint_known{};
+  bool fingerprint_failure_logged{};
+  char fingerprint[64]{};
+  // True when the gate opened because the image itself is in
+  // kVerifiedBuildFingerprints. The panel shows `ok-unverified` otherwise.
+  bool build_verified{};
+  bool logged_build_verified{};
+
   // `ue5.GWorld` resolution and the current local player chain.
   std::uint8_t resolve_state{kVehicleRuntimeWait};
   std::uint32_t resolve_code{};
@@ -509,6 +556,13 @@ struct VehicleRuntime final {
     profile_state = kProfileGateWaiting;
     logged_profile_state = 0xFF;
     version_gate.store(false, std::memory_order_relaxed);
+    fingerprint_state = kBuildFingerprintUnknown;
+    fingerprint_attempts = 0;
+    fingerprint_known = false;
+    fingerprint_failure_logged = false;
+    fingerprint[0] = '\0';
+    build_verified = false;
+    logged_build_verified = false;
     resolve_state = kVehicleRuntimeWait;
     resolve_code = 0;
     next_resolve_elapsed = 0.0;
@@ -695,6 +749,7 @@ struct DisplayState final {
   bool diagnostic_flat_pose{};
   bool diagnostic_skip_position{};
   bool diagnostic_skip_rotation{};
+  bool diagnostic_trace{};
 
   // Diagnostics. Copied from Context::diag on the Game tick so Draw reads a
   // plain snapshot on the render thread.
@@ -735,6 +790,11 @@ struct DisplayState final {
   std::uint8_t runtime_state{};
   std::uint32_t runtime_code{};
   std::uint8_t runtime_gate{kProfileGateOff};
+  // PE fingerprint of the running exe, copied verbatim so the panel can show
+  // which build the gate saw. `build_fingerprint_state` is the
+  // BuildFingerprintState (unknown / verified / unverified).
+  std::uint8_t build_fingerprint_state{kBuildFingerprintUnknown};
+  char build_fingerprint[64]{};
   double runtime_chain_cm{};
   std::uint64_t runtime_chain_mismatches{};
   bool vehicle_present{};
@@ -1148,6 +1208,10 @@ struct Context final {
   // own value in place for that half.
   std::atomic_bool diagnostic_skip_position{};
   std::atomic_bool diagnostic_skip_rotation{};
+  // Long-lived diagnostic log line ("chase-diag:"). Off by default; the UI
+  // writes it, the Game tick reads it, so turning it on or off takes effect on
+  // the next tick without a reload.
+  std::atomic_bool diagnostic_trace{};
   std::atomic_bool fov_enabled{true};
   // Grouped settings (PLAN-settings-ui-groups.md task group 1). The atomics
   // above remain the effective values every consumer reads; ApplyGroup() is
@@ -1351,6 +1415,8 @@ struct Context final {
   // Diagnostics (T0). Game thread owns the plain fields; the detour only
   // touches Context::diag atomics.
   Diagnostics diag{};
+  // Temporary build-verification trace state (see DiagnosticTraceState).
+  DiagnosticTraceState diag_trace{};
   Probe probe{};
   // Game-thread profile gate, player chain and vehicle presence.
   VehicleRuntime vehicle_runtime{};

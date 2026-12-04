@@ -446,6 +446,7 @@ bool ANOMALY_CALL CalcSceneViewInitOptionsDetour(
   AnomalyGenerationHandleV1 lease{};
   bool leased = false;
   if (context != nullptr) {
+    context->diag.scene_detour_calls.fetch_add(1, std::memory_order_relaxed);
     leased = BeginSceneViewInitLease(*context, lease);
     context->view_build_depth.fetch_add(1, std::memory_order_acq_rel);
     // This is the first point in the frame where the vehicle's

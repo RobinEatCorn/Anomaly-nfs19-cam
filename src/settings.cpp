@@ -388,6 +388,8 @@ bool PersistSettings(Context &context) noexcept {
       context.diagnostic_skip_position.load(std::memory_order_acquire);
   const bool diagnostic_skip_rotation =
       context.diagnostic_skip_rotation.load(std::memory_order_acquire);
+  const bool diagnostic_trace =
+      context.diagnostic_trace.load(std::memory_order_acquire);
   // The modes travel as seven top-level integers; an impossible atomic value
   // is normalized first so the document never carries a mode its group cannot
   // express.
@@ -560,6 +562,11 @@ bool PersistSettings(Context &context) noexcept {
       AppendText(cursor, end, diagnostic_skip_position ? "true" : "false") &&
       AppendText(cursor, end, ",\"diagnosticSkipRotation\":") &&
       AppendText(cursor, end, diagnostic_skip_rotation ? "true" : "false") &&
+      // Appended after the three bisect switches so no existing key moves: an
+      // older build ignores the unknown key, and a document without it keeps
+      // the trace off.
+      AppendText(cursor, end, ",\"diagnosticTrace\":") &&
+      AppendText(cursor, end, diagnostic_trace ? "true" : "false") &&
       AppendText(cursor, end, ",\"nfsLensMode\":") &&
       AppendNumber(cursor, end, mode_value(SettingsGroup::NfsLens)) &&
       AppendText(cursor, end, ",\"rigMode\":") &&
@@ -849,6 +856,8 @@ void SetDefaults(Context &context) noexcept {
   context.diagnostic_flat_pose.store(false, std::memory_order_release);
   context.diagnostic_skip_position.store(false, std::memory_order_release);
   context.diagnostic_skip_rotation.store(false, std::memory_order_release);
+  // A diagnostic log line is never part of a restored setup.
+  context.diagnostic_trace.store(false, std::memory_order_release);
   {
     std::scoped_lock lock(context.custom_settings_mutex);
     context.custom_settings = CustomSettings{};
@@ -1100,6 +1109,7 @@ bool LoadSettings(Context &context) noexcept {
   bool diagnostic_flat_pose = false;
   bool diagnostic_skip_position = false;
   bool diagnostic_skip_rotation = false;
+  bool diagnostic_trace = false;
   bool slope_follow = true;
   double slope_strength = kDefaultSlopeStrength;
   double orbit_entry_delay = kDefaultOrbitEntryDelay;
@@ -1205,6 +1215,8 @@ bool LoadSettings(Context &context) noexcept {
                                       diagnostic_skip_position));
   static_cast<void>(JsonObjectBoolean(json, root, "diagnosticSkipRotation",
                                       diagnostic_skip_rotation));
+  static_cast<void>(JsonObjectBoolean(json, root, "diagnosticTrace",
+                                      diagnostic_trace));
   static_cast<void>(JsonObjectBoolean(json, root, "slopeFollow",
                                       slope_follow));
   static_cast<void>(JsonObjectNumber(json, root, "slopeStrength",
@@ -1411,6 +1423,7 @@ bool LoadSettings(Context &context) noexcept {
                                          std::memory_order_release);
   context.diagnostic_skip_rotation.store(diagnostic_skip_rotation,
                                          std::memory_order_release);
+  context.diagnostic_trace.store(diagnostic_trace, std::memory_order_release);
   ApplyAllGroups(context);
   return true;
 }

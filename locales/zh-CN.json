@@ -162,6 +162,7 @@
     "setting.diagnostic_flat_pose": "诊断：只保留位置和朝向（关掉侧倾、俯仰、抖动、视野）。用来一刀切开抽搐到底在不在姿态模型里",
     "setting.diagnostic_skip_position": "诊断：不写位置（保留游戏自己的相机位置，只覆盖朝向）",
     "setting.diagnostic_skip_rotation": "诊断：不写朝向（保留游戏自己的相机朝向，只覆盖位置）",
+    "setting.diagnostic_trace": "诊断：每 2 秒写一行 chase-diag 日志（版本门禁、车辆链、两个钩子调用次数、守卫原因）。默认关闭",
     "diag.worst.5": "抖动源：相机重置",
     "diag.worst.6": "抖动源：世界流速",
     "diag.worst.7": "抖动源：帧长",
@@ -183,6 +184,7 @@
     "diag.speed_sign": "速度符号",
     "diag.runtime_state": "车辆链",
     "diag.runtime_gate": "版本门禁",
+    "diag.build_fingerprint": "构建指纹",
     "diag.vehicle_read": "车辆读取失败"
   }
 }

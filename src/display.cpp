@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace nfs2015_chase_cam::detail {
 
@@ -271,10 +272,19 @@ void UpdateDisplay(Context &context) noexcept {
       } else if (runtime.resolve_state == kVehicleRuntimeFailed) {
         gate = kProfileGateResolve;
       } else if (runtime.resolve_state == kVehicleRuntimeReady) {
-        gate = kProfileGateOk;
+        // `ok` only when the gate opened because the image itself is in the
+        // verified list. An allowed profile hash on an unknown exe is the
+        // weaker state and must not look identical in the panel.
+        gate = runtime.build_verified ? kProfileGateOk
+                                      : kProfileGateOkUnverified;
       }
     }
     context.display.runtime_gate = gate;
+    context.display.build_fingerprint_state = runtime.fingerprint_state;
+    std::memcpy(context.display.build_fingerprint, runtime.fingerprint,
+                sizeof(context.display.build_fingerprint));
+    context.display.build_fingerprint[
+        sizeof(context.display.build_fingerprint) - 1] = '\0';
   }
   const std::uint64_t interval_min_raw =
       diag.tick_interval_min_ns.load(std::memory_order_relaxed);
@@ -427,6 +437,8 @@ void UpdateDisplay(Context &context) noexcept {
       context.diagnostic_skip_position.load(std::memory_order_acquire);
   context.display.diagnostic_skip_rotation =
       context.diagnostic_skip_rotation.load(std::memory_order_acquire);
+  context.display.diagnostic_trace =
+      context.diagnostic_trace.load(std::memory_order_acquire);
 }
 
 void RetryHookIfNeeded(Context &context) noexcept {

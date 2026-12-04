@@ -199,52 +199,97 @@ bool AcceptedProfileHash(const char *actual) noexcept {
 
 void EvaluateProfileGate(Context &context) noexcept {
   VehicleRuntime &runtime = context.vehicle_runtime;
-  std::uint8_t next = kProfileGateServiceMissing;
+  // One 8 KiB header read, cached in VehicleRuntime. It never runs again once
+  // the headers were parsed, so neither this callback nor the Game tick ever
+  // touches the image again.
+  static_cast<void>(EnsureBuildFingerprint(context));
+
+  const bool service_available =
+      context.build != nullptr && context.build->profile_hash != nullptr;
   std::array<char, 96> hash{};
   std::size_t hash_size = hash.size();
-  if (context.build != nullptr && context.build->profile_hash != nullptr) {
+  bool hash_readable = false;
+  if (service_available) {
     const AnomalyStatusV1 status = context.build->profile_hash(
         context.build->user, hash.data(), &hash_size);
-    if (status.code == ANOMALY_STATUS_V1_OK && hash_size > 1 &&
-        hash_size <= hash.size() && hash[0] != '\0') {
-      next = AcceptedProfileHash(hash.data()) ? kProfileGateReady
-                                              : kProfileGateHashMismatch;
-    } else {
-      next = kProfileGateReadFailed;
-    }
+    hash_readable = status.code == ANOMALY_STATUS_V1_OK && hash_size > 1 &&
+                    hash_size <= hash.size() && hash[0] != '\0';
   }
+  const int hash_length = hash_readable ? static_cast<int>(hash_size - 1) : 0;
+  const bool profile_accepted =
+      hash_readable && AcceptedProfileHash(hash.data());
+  const char *const build = runtime.fingerprint_known ? runtime.fingerprint
+                                                      : "unknown";
+
+  // The three-step policy lives in DecideProfileGate so the test can pin it.
+  const GateDecision decision = DecideProfileGate(
+      runtime.fingerprint_state == kBuildFingerprintVerified,
+      profile_accepted);
+
+  std::uint8_t next = kProfileGateReady;
+  if (decision == kGateDecisionReject) {
+    // Keep the old, more specific states so the panel still separates "the
+    // service is missing" from "the hash changed".
+    next = !service_available
+               ? kProfileGateServiceMissing
+               : (!hash_readable ? kProfileGateReadFailed
+                                 : kProfileGateHashMismatch);
+  }
+  runtime.build_verified = decision == kGateDecisionVerified;
   runtime.profile_state = next;
   runtime.version_gate.store(next == kProfileGateReady,
                              std::memory_order_release);
   if (next != kProfileGateReady) {
     runtime.root.store(0, std::memory_order_release);
   }
-  if (runtime.logged_profile_state != next) {
+  const bool logged = runtime.logged_profile_state == next &&
+                      runtime.logged_build_verified == runtime.build_verified;
+  if (!logged) {
     runtime.logged_profile_state = next;
-    char message[320]{};
-    if (next == kProfileGateReady) {
-      std::snprintf(message, sizeof(message),
-                    "profile gate: ready (%.*s)",
-                    static_cast<int>(hash_size > 0 ? hash_size - 1 : 0),
-                    hash.data());
+    runtime.logged_build_verified = runtime.build_verified;
+    char message[400]{};
+    if (next == kProfileGateReady && runtime.build_verified) {
+      if (profile_accepted) {
+        std::snprintf(message, sizeof(message),
+                      "profile gate: ready (build %s verified; profile hash "
+                      "%.*s)",
+                      build, hash_length, hash.data());
+      } else {
+        // The layout was verified against this exe, so the profile is only the
+        // container that carries it: an unknown hash cannot veto the build.
+        std::snprintf(message, sizeof(message),
+                      "profile gate: ready (build %s verified; profile hash "
+                      "%.*s not in the allowlist)",
+                      build, hash_length, hash.data());
+      }
       Log(context, ANOMALY_CORE_LOG_LEVEL_V1_INFO, message);
+    } else if (next == kProfileGateReady) {
+      std::snprintf(message, sizeof(message),
+                    "profile gate: ready but UNVERIFIED (build %s is not in "
+                    "the verified list; profile hash %.*s is allowed). The "
+                    "offsets were never checked against this exe: the camera "
+                    "takes over and only the runtime chain cross-check guards "
+                    "it",
+                    build, hash_length, hash.data());
+      Log(context, ANOMALY_CORE_LOG_LEVEL_V1_WARNING, message);
     } else if (next == kProfileGateHashMismatch) {
       std::snprintf(message, sizeof(message),
-                    "profile gate: hash mismatch (got %.*s, want one of %zu "
-                    "accepted runtime profiles); camera hooks disabled until "
+                    "profile gate: rejected (build %s unknown; profile hash "
+                    "%.*s not in the allowlist); camera hooks disabled until "
                     "the plugin is updated",
-                    static_cast<int>(hash_size > 0 ? hash_size - 1 : 0),
-                    hash.data(), std::size(kAcceptedProfileHashes));
+                    build, hash_length, hash.data());
       Log(context, ANOMALY_CORE_LOG_LEVEL_V1_WARNING, message);
     } else if (next == kProfileGateServiceMissing) {
-      Log(context, ANOMALY_CORE_LOG_LEVEL_V1_WARNING,
-          "profile gate: ue5 build service unavailable; game-thread camera "
-          "disabled");
+      std::snprintf(message, sizeof(message),
+                    "profile gate: ue5 build service unavailable and build %s "
+                    "unknown; game-thread camera disabled",
+                    build);
+      Log(context, ANOMALY_CORE_LOG_LEVEL_V1_WARNING, message);
     } else {
       std::snprintf(message, sizeof(message),
-                    "profile gate: hash unreadable (size=%zu); camera hooks "
-                    "disabled",
-                    hash_size);
+                    "profile gate: hash unreadable (size=%zu) and build %s "
+                    "unknown; camera hooks disabled",
+                    hash_size, build);
       Log(context, ANOMALY_CORE_LOG_LEVEL_V1_WARNING, message);
     }
   }
@@ -287,7 +332,13 @@ void TryResolveVehicleRuntime(Context &context) noexcept {
 void UpdateVehicleRuntime(Context &context, const double base_cm[3],
                           const bool player_valid) noexcept {
   VehicleRuntime &runtime = context.vehicle_runtime;
-  if (runtime.profile_state == kProfileGateWaiting &&
+  // A fingerprint that could not be read on the first gate evaluation is worth
+  // another look on the same 2 s cadence as the gate itself; EnsureBuildFingerprint
+  // bounds the attempts. Once the headers were parsed nothing here runs again.
+  const bool fingerprint_pending =
+      !runtime.fingerprint_known &&
+      runtime.fingerprint_attempts < kBuildFingerprintMaxAttempts;
+  if ((runtime.profile_state == kProfileGateWaiting || fingerprint_pending) &&
       context.elapsed >= runtime.next_resolve_elapsed) {
     // The profile can still be settling on the first tick; a hash that was not
     // readable yet is worth one more look.

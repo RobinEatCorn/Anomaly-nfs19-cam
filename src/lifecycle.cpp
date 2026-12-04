@@ -440,6 +440,9 @@ void ANOMALY_CALL Update(void *plugin_context, const double delta_seconds) {
     // Probe: read-only reconnaissance, one Game tick at a time. It runs after
     // UpdateCamera so the yaw it compares is this tick's sample.
     RunProbe(*context, dt);
+    // Temporary build-verification trace (NTE 1.5.14). Read-only; prints one
+    // throttled line while the `diagnosticTrace` setting is on.
+    RunDiagnosticTrace(*context);
     UpdateDisplay(*context);
     const auto revision =
         context->settings_revision.load(std::memory_order_acquire);

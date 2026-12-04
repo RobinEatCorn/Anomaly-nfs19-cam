@@ -345,11 +345,12 @@ constexpr double kHookRetrySeconds = 2.0;
 // own view-point producer; `CalcSceneViewInitOptions` brackets the first view
 // construction (its GetProjectionData call reaches GetViewPoint once). Both
 // patterns were taken from the running 3.1.0 build and re-verified against the
-// 3.1.2 image: still unique in .text, and the two entry points only moved by
-// the same +0x230 the surrounding linker shuffle explains. The field offsets
-// below were re-read from the 3.1.2 disassembly (see RELEASE-NOTES-2.1.1.md).
-// They stay behind the profile-hash gate; a mismatch leaves the native camera
-// alone.
+// 3.1.2 image: still unique in the code section, and the two entry points
+// moved together, consistent with one linker pass over the image. The field
+// offsets below were re-verified against that image (see
+// RELEASE-NOTES-2.1.1.md).
+// They stay behind the build-and-profile gate; a mismatch leaves the native
+// camera alone.
 constexpr std::string_view kLocalPlayerGetViewPointPattern =
     "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 "
     "89 7C 24 20 41 56 48 83 EC 60 48 8B FA 48 8B E9 "
@@ -506,7 +507,7 @@ constexpr std::string_view kAcceptedProfileHashes[] = {
     // Anomaly 2.7.0 repository profile (LF JSON).
     "c37a7b3d1802c74927797675c1723da01afaf637028315e5e265599d5119db2a",
     // Anomaly 3.0.0 installed runtime (CRLF JSON). Same layout as 2.7.0:
-    // same HTGame.exe, same ue5.GWorld RVA, all plugin patterns still unique.
+    // same game image, same engine globals, all plugin patterns still unique.
     "93eefb64683fe66d202cd405079e15540fe1ee0d6f5b40b7eacf3889c6eff1ff",
     // Anomaly 3.0.0 repository profile (LF JSON).
     "ddba763c22f45a2354b48cc123eef217717637088046ea5353afa0380bd22a20",
@@ -515,11 +516,29 @@ constexpr std::string_view kAcceptedProfileHashes[] = {
     "08a3feb998c74f99375cebd6bd8866e409663680b9fe3da229274f4c9c2e249a",
     // Anomaly 3.1.0 repository profile (LF JSON, tag v3.1.0).
     "9acaf134e5279ade33f1b3c555a114b60871511717d9131850fe4a7bca2d5a82",
-    // Anomaly 3.1.2 installed runtime (CRLF JSON). New HTGame.exe (RVA shift),
-    // unchanged camera layout; see the block comment above.
+    // Anomaly 3.1.2 installed runtime (CRLF JSON). New game image, unchanged
+    // camera layout; see the block comment above.
     "7341beb0ffae6e43c017d20b51a357d30249d4516dd487d5ac91c0cd2fafdf7d",
     // Anomaly 3.1.2 repository profile (LF JSON).
     "228b0ac3642a682688442706e517af4963c3700a475386ee7291acde25336501",
+};
+
+// Game images whose layout this plugin has been verified against. The profile
+// hash above only proves that Anomaly's own profile file did not change; it
+// says nothing about the running game binary, which is why 1.5.14 (new image,
+// same profile) kept the gate open. The fingerprint is built from the PE
+// headers by build_fingerprint.cpp, so a rebuilt image moves it even when
+// nothing else does.
+//
+// `nte-win64-8664-69cc3d0c-1161a000-0b8be7bc` is the 1.5.14 build (game update
+// dated 2026-12-04). Its four header fields match Anomaly's own PE fingerprint
+// for the same image, `nte-win64-69cc3d0c-1161a000-4d4999efb94e7c37`; the id
+// here only replaces the code section digest with that section's size.
+//
+// Add a line only after the camera patterns and every offset in
+// constants.hpp have been re-checked against that image.
+constexpr std::string_view kVerifiedBuildFingerprints[] = {
+    "nte-win64-8664-69cc3d0c-1161a000-0b8be7bc",
 };
 constexpr std::uint8_t kProfileGateWaiting = 0;
 constexpr std::uint8_t kProfileGateReady = 1;
@@ -533,6 +552,13 @@ constexpr std::uint8_t kProfileGateService = 3;
 constexpr std::uint8_t kProfileGateOffset = 4;
 constexpr std::uint8_t kProfileGateOff = 5;
 constexpr std::uint8_t kProfileGateRead = 6;
+// Ready, but only because the profile hash is allowed: the exe itself is not
+// in kVerifiedBuildFingerprints. Kept distinct so the panel cannot show an
+// unverified build as a plain `ok`.
+constexpr std::uint8_t kProfileGateOkUnverified = 7;
+// How often the PE headers are re-read when the first attempt failed. Each
+// attempt is one 8 KiB read, and the gate itself is throttled to 2 s.
+constexpr std::uint8_t kBuildFingerprintMaxAttempts = 3;
 
 constexpr std::string_view kSettingsSchema = R"json(
 {
@@ -563,6 +589,7 @@ constexpr std::string_view kSettingsSchema = R"json(
     "diagnosticFlatPose":{"type":"boolean"},
     "diagnosticSkipPosition":{"type":"boolean"},
     "diagnosticSkipRotation":{"type":"boolean"},
+    "diagnosticTrace":{"type":"boolean"},
     "slopeFollow":{"type":"boolean"},
     "slopeStrength":{"type":"number","minimum":0.0,"maximum":2.0},
     "slopeMaxGradientDegrees":{"type":"number","minimum":0.0,"maximum":30.0},
@@ -615,5 +642,10 @@ constexpr std::string_view kSettingsSchema = R"json(
 // The 2.6 vehicle getters may be missing on a cold world; retry at this rate
 // instead of every tick. Shared by the presence poll and the wheel-steer take.
 constexpr double kVehicleGetterRetrySeconds = 2.0;
+
+// Temporary build-verification probe (NTE 1.5.14 game update). Off by default;
+// the `diagnosticTrace` setting turns it on at runtime. It only prints numbers
+// the plugin already keeps; nothing in the camera reads it.
+constexpr double kDiagnosticTraceSeconds = 2.0;
 
 }  // namespace nfs2015_chase_cam::detail

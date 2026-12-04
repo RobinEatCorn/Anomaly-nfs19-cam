@@ -586,6 +586,9 @@ void CheckRoundTrip(FakeHost &host) {
   SetMode(context, SettingsGroup::Slope, GroupMode::Custom);
   SetMode(context, SettingsGroup::WheelSteer, GroupMode::Custom);
   SetMode(context, SettingsGroup::Burnout, GroupMode::Custom);
+  // The chase-diag switch is not part of a group: it is a diagnostic tool, so
+  // it travels as its own boolean and must survive a reload on its own.
+  context.diagnostic_trace.store(true, std::memory_order_release);
   Expect("persist a tuned document", PersistSettings(context));
 
   Context loaded;
@@ -633,6 +636,8 @@ void CheckRoundTrip(FakeHost &host) {
              loaded.slope_strength.load(), 1.4);
   Expect("the effective FOV stays off", !loaded.fov_enabled.load());
   Expect("the effective burnout stays on", loaded.burnout_enabled.load());
+  Expect("the diagnostic trace switch survives",
+         loaded.diagnostic_trace.load());
   ExpectNear("the effective burnout FOV follows the custom value",
              loaded.burnout_fov.load(), 62.0);
 }

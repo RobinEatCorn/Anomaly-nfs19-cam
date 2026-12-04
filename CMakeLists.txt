@@ -23,6 +23,7 @@ find_package(AnomalySDK CONFIG REQUIRED)
 
 anomaly_add_plugin(nfs2015_chase_cam
     SOURCES plugin.cpp
+            src/build_fingerprint.cpp
             src/globals.cpp
             src/sdk_support.cpp
             src/game_tick.cpp
@@ -40,6 +41,7 @@ anomaly_add_plugin(nfs2015_chase_cam
             src/ahud_probe.cpp
             src/settings.cpp
             src/ui.cpp
+            src/diagnostic_trace.cpp
     MANIFEST manifest.json
     PACKAGE_NAME robineatcorn.nfs2015-chase-cam)
 
@@ -217,7 +219,10 @@ if(NFS2015_CHASE_CAM_BUILD_TESTS)
         tests/settings_panel_test.cpp
         src/ui.cpp
         src/settings.cpp
-        src/sdk_support.cpp)
+        src/sdk_support.cpp
+        # The diagnostics panel renders the build-fingerprint line, so the
+        # translation unit that formats it is linked into this fixture too.
+        src/build_fingerprint.cpp)
     target_include_directories(nfs2015_settings_panel_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -234,4 +239,29 @@ if(NFS2015_CHASE_CAM_BUILD_TESTS)
     endif()
     add_test(NAME nfs2015_settings_panel
              COMMAND nfs2015_settings_panel_test)
+
+    # Build fingerprint and the three-step version gate. The parser, the
+    # formatter and the gate policy are pure, so the fixture needs no PE file
+    # and no host: it feeds synthetic headers and compares against the real
+    # 1.5.14 numbers.
+    add_executable(nfs2015_build_fingerprint_test
+        tests/build_fingerprint_test.cpp
+        src/build_fingerprint.cpp
+        src/sdk_support.cpp)
+    target_include_directories(nfs2015_build_fingerprint_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(nfs2015_build_fingerprint_test
+        PRIVATE Anomaly::sdk)
+    target_compile_definitions(nfs2015_build_fingerprint_test PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    if(MSVC)
+        target_compile_options(nfs2015_build_fingerprint_test PRIVATE
+            /W4 /permissive- /EHsc /utf-8)
+    elseif(MINGW)
+        target_link_options(nfs2015_build_fingerprint_test PRIVATE
+            -static -static-libgcc -static-libstdc++)
+    endif()
+    add_test(NAME nfs2015_build_fingerprint_model
+             COMMAND nfs2015_build_fingerprint_test)
 endif()

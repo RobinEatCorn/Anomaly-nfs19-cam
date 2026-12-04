@@ -121,7 +121,18 @@ void UpdateBurnoutProbe(Context &context, const VehiclePresence &vehicle,
 UpdateBurnoutDetection(Context &context, bool on_ground, double speed_mps,
                        double forward_speed, double dt) noexcept;
 
+// --- build_fingerprint.cpp -------------------------------------------------
+// Computes the running image's PE fingerprint once and caches it in
+// VehicleRuntime. Returns false when the headers could not be read, in which
+// case the version gate falls back to the profile hash alone.
+[[nodiscard]] bool EnsureBuildFingerprint(Context &context) noexcept;
+
 // --- vehicle_runtime.cpp --------------------------------------------------
+// The three-step version gate. It consults two independent witnesses: the PE
+// fingerprint of the running exe (build_fingerprint.cpp) and Anomaly's profile
+// hash. A verified image opens the gate on its own; an unknown image only opens
+// it while the profile hash is in the allowlist, and logs a warning. With both
+// unknown the gate stays closed.
 void EvaluateProfileGate(Context &context) noexcept;
 void TryResolveVehicleRuntime(Context &context) noexcept;
 // Game tick: resolve the profile/GWorld gate, walk the pawn chain, and publish
@@ -225,6 +236,8 @@ void ActivateView(Context &context, bool fov_enabled) noexcept;
 // Render-thread guard (plan SS2.4). Reads the tag live, falls back to the
 // published copy, and fails open when neither is available.
 [[nodiscard]] bool ChaseCameraGuardAllows(Context &context) noexcept;
+// The same decision as a reason code, for the diagnostic trace only.
+[[nodiscard]] std::uint8_t ChaseCameraGuardReason(Context &context) noexcept;
 
 // TG-2 (plan SS2.3.2 / SS2.3.3). `NoteVehicleExit` is the one place that says
 // "no vehicle any more, or the plugin is off": it drops both the chase wish and
@@ -278,6 +291,11 @@ std::uint8_t ANOMALY_CALL ToggleViewModeDetour(
 // --- display.cpp ----------------------------------------------------------
 void UpdateDisplay(Context &context) noexcept;
 void RetryHookIfNeeded(Context &context) noexcept;
+
+// --- diagnostic_trace.cpp -------------------------------------------------
+// Temporary build-verification probe. Prints one compact key=value line per
+// throttle window; it never writes camera state.
+void RunDiagnosticTrace(Context &context) noexcept;
 
 // --- lifecycle.cpp (the ABI v1 surface, called through the descriptor) -----
 AnomalyStatusV1 ANOMALY_CALL Load(const AnomalyHostApiV1 *host,

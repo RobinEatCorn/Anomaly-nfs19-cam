@@ -378,12 +378,35 @@ void DrawDiagnostics(const AnomalyUiServiceV1 *ui,
   }
   DrawStatusLine(ui, localizer, "diag.runtime_state", "Vehicle chain", line);
   {
-    static constexpr const char *kGateValues[7] = {
-        "ok", "hash", "pattern", "service", "offset", "off", "read"};
+    static constexpr const char *kGateValues[8] = {
+        "ok",           "hash",   "pattern", "service",
+        "offset",       "off",    "read",    "ok-unverified"};
     const std::size_t gate =
-        display.runtime_gate < 7U ? display.runtime_gate : 6U;
+        display.runtime_gate < 8U ? display.runtime_gate : 6U;
     DrawStatusLine(ui, localizer, "diag.runtime_gate", "Version gate",
                    kGateValues[gate]);
+  }
+  {
+    // Which image the gate saw. `verified` / `unverified` are the two ways the
+    // gate can open; `unknown` means the headers were unreadable and only the
+    // profile hash was consulted. The short id is the timestamp + sizes, the
+    // full one is in the log.
+    char line[96]{};
+    const char *state = "unknown";
+    if (display.build_fingerprint_state == kBuildFingerprintVerified) {
+      state = "verified";
+    } else if (display.build_fingerprint_state ==
+               kBuildFingerprintUnverified) {
+      state = "unverified";
+    }
+    if (display.build_fingerprint[0] == '\0') {
+      std::snprintf(line, sizeof(line), "%s", state);
+    } else {
+      std::snprintf(line, sizeof(line), "%s %s", state,
+                    BuildFingerprintShortId(display.build_fingerprint));
+    }
+    DrawStatusLine(ui, localizer, "diag.build_fingerprint", "Build fingerprint",
+                   line);
   }
   DrawStatusLine(
       ui, localizer, "diag.vehicle_present", "Vehicle present",
@@ -1201,6 +1224,13 @@ void DrawAdvancedGroup(const AnomalyUiServiceV1 *ui, Context &context,
                     "Diagnostic: keep the Game's rotation",
                     "chase-skip-rotation", display.diagnostic_skip_rotation,
                     context.diagnostic_skip_rotation);
+  // Long-lived log line. It is off by default and lives here, next to the
+  // bisect switches, because it is the same kind of tool: a way to see what the
+  // camera is doing without changing it.
+  advanced_checkbox("setting.diagnostic_trace",
+                    "Diagnostic: write the chase-diag log line",
+                    "chase-diag-trace", display.diagnostic_trace,
+                    context.diagnostic_trace);
 
   const std::string diagnostics_label = context.localizer.Label(
       "setting.diagnostics", "Diagnostics", "chase-diagnostics");

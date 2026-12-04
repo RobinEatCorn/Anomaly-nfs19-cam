@@ -54,7 +54,7 @@ usage() {
       --fresh             删除构建树后重新 configure（SDK 换路径时用）
       --clean             先 clean 再全量重编（保留构建树与缓存）
       --configure-only    只 configure，不编译
-      --no-tests          不构建验收夹具（chase / burnout / orbit / handheld / wheel steer / orbit UI hide / settings 三套）
+      --no-tests          不构建验收夹具（chase / burnout / orbit / handheld / wheel steer / orbit UI hide / settings 三套 / build fingerprint）
       --run-tests         跑全部验收夹具；WSL2 直接运行 PE，纯 Linux 用 wine
       --no-verify         跳过 plugin.dll 的导入/导出校验
       --install DIR       构建后安装到游戏根目录（<DIR>/Anomaly/plugins/robineatcorn.nfs2015-chase-cam）
@@ -361,7 +361,7 @@ fi
 size="$(du -h "$dll" | cut -f1)"
 ok "完成：$package_dir"
 printf '  plugin.dll  %s，PE32+ x86-64\n' "$size"
-printf '  验收夹具    %s（chase / burnout / orbit / handheld / wheel steer / orbit UI hide / settings groups / persistence / panel）\n' "$BUILD_DIR"
+printf '  验收夹具    %s（chase / burnout / orbit / handheld / wheel steer / orbit UI hide / settings groups / persistence / panel / build fingerprint）\n' "$BUILD_DIR"
 cat <<EOF
 
 下一步

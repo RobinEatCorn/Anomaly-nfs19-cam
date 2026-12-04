@@ -966,23 +966,30 @@ void NoteVehicleExit(Context &context) noexcept {
   state.in_vehicle.store(false, std::memory_order_release);
 }
 
-bool ChaseCameraGuardAllows(Context &context) noexcept {
+std::uint8_t ChaseCameraGuardReason(Context &context) noexcept {
   const ViewModeState &state = context.view_mode;
   // The game's own camera (photo mode / cinematic) wins over everything below.
   // Same live read as the tag: the presenter's answer is a tick behind, and one
   // tick is a visible frame of the chase pose on top of the photo camera.
   if (PcCineCameraPresent(context)) {
-    return false;
+    return kChaseGuardDenyCineCamera;
   }
   std::uint64_t tag = 0;
   // Live read first: the presenter's copy is up to one Game tick behind, and a
   // tick is a visible frame of the wrong camera.
   if (ReadLiveViewModeTag(context, tag)) {
-    return TagIsThirdPerson(state, tag, true);
+    return TagIsThirdPerson(state, tag, true) ? kChaseGuardAllow
+                                              : kChaseGuardDenyLiveTag;
   }
   return TagIsThirdPerson(
-      state, state.published_tag.load(std::memory_order_relaxed),
-      state.published_tag_known.load(std::memory_order_acquire));
+             state, state.published_tag.load(std::memory_order_relaxed),
+             state.published_tag_known.load(std::memory_order_acquire))
+             ? kChaseGuardAllow
+             : kChaseGuardDenyPublishedTag;
+}
+
+bool ChaseCameraGuardAllows(Context &context) noexcept {
+  return ChaseCameraGuardReason(context) == kChaseGuardAllow;
 }
 
 bool EnsureToggleViewModeHook(Context &context) noexcept {
