@@ -173,6 +173,10 @@ https://raw.githubusercontent.com/RobinEatCorn/Anomaly-nfs19-cam/main/pluginmast
   `FrontWheels` 前插入了一个 8 字节字段，偏移从 `0x12D8/0x12E8` 变为
   `0x12E0/0x12F0`（运行中 `PropertyLink` 反射和数组内容双向确认）。细节见
   [RELEASE-NOTES-2.1.1.md](RELEASE-NOTES-2.1.1.md)。
+- NTE 1.5.14（引擎文件版本 5.6.1.0）又换了一个 HTGame.exe（PE 指纹
+  `nte-win64-8664-69cc3d0c-1161a000-0b8be7bc`），而 Anomaly 的 NTE profile 没变。
+  2.1.2 在实机上确认相机接管、Z 键三档循环、停车环绕、前轮反打全部正常，偏移表未改动；
+  门禁因此新增了 exe 指纹见证，见下面的“版本保险与安全边界”。
 - 两个相机钩子只在 `CalcSceneViewInitOptions` 的场景相位写视点；早段 UI 使用上一场景
   的 pose，场景推进失败时整帧退回游戏相机。两个钩子是一个整体：任一 pattern 或 hook
   失败就释放另一个，不会留下半条路径。
@@ -270,6 +274,7 @@ Game tick 读取一次用于存在性和车头朝向，场景相位再读一次�
 ├── CMakePresets.json     MSVC x64 preset
 ├── manifest.json         插件包 Manifest（id / 服务 / capability）
 ├── pluginmaster.json     第三方插件源条目
+├── RELEASE-NOTES-2.1.2.md 1.5.14 适配：构建指纹门禁、诊断日志开关
 ├── RELEASE-NOTES-2.1.1.md 3.1.2 适配：profile hash + 相机偏移复核
 ├── RELEASE-NOTES-2.1.0.md 游戏线程场景相位相机、2.1.0 验证
 ├── RELEASE-NOTES-2.0.6.md 停车环绕、第 8 组设置
@@ -322,6 +327,8 @@ Game tick 读取一次用于存在性和车头朝向，场景相位再读一次�
 | `src/view_point.cpp` | 场景相位推进、视点拷贝与 cut 写入 |
 | `src/view_mode_cycle.cpp` | Z 三档循环：档位监视、切档去抖、相机守卫、进车/下车规则 |
 | `src/vehicle_runtime.cpp` | profile 门禁、`ue5.GWorld`/玩家链、车辆变换与存在性 |
+| `src/build_fingerprint.cpp` | 运行中 exe 的 PE 指纹（PE 头解析、格式化、三段门禁策略） |
+| `src/diagnostic_trace.cpp` | `diagnosticTrace` 开关控制的 `chase-diag:` 诊断日志行 |
 | `src/vehicle.cpp` | 车辆存在性与速度读取 |
 | `src/wheel_steer.cpp` | 漂移前轮反打 |
 | `src/burnout.cpp` | 烧胎探查与镜头信号 |
@@ -368,7 +375,7 @@ cmake --build build.mingw
 ./build-mingw.sh                        # -> build.mingw/package/robineatcorn.nfs2015-chase-cam
 ./build-mingw.sh --zip                  # 另出 dist/Nfs2015ChaseCam-<version>.zip
 ./build-mingw.sh --install D:/Games/NTE # 装到 <game>/Anomaly/plugins/robineatcorn.nfs2015-chase-cam
-./build-mingw.sh --run-tests            # 跑全部 9 个验收夹具；WSL2 直接运行，纯 Linux 用 wine
+./build-mingw.sh --run-tests            # 跑全部 10 个验收夹具；WSL2 直接运行，纯 Linux 用 wine
 ./verify-release.sh --allow-missing-host-tools  # 发布前检查包/ZIP/清单
 ./build-mingw.sh --help                 # 全部选项
 ```
@@ -660,17 +667,27 @@ Game tick 只发布车辆样本、读取配置并清零本帧门闩；相机模�
 诊断开关（`Diagnostic: ...`）会刻意关闭某些通道，仅用于二分问题：
 
 - `position and yaw only`：关闭 pitch/roll/镜头写入；
-- `keep the Game's position` / `rotation`：保留游戏对应通道。
+- `keep the Game's position` / `rotation`：保留游戏对应通道；
+- `write the chase-diag log line`：打开后每 2 秒最多一行 `chase-diag:` 日志（门禁、车辆链、两个钩子调用次数、守卫原因），默认关闭。
 
 ## 版本保险与安全边界
 
 插件会直接读写 `FMinimalViewInfo`、`FSceneViewInitOptions` 和车辆对象，因此不能对任意游戏
-版本无条件启用。当前策略是 **fail-closed**：
+版本无条件启用。门禁看**两样**东西：运行中 `HTGame.exe` 的 PE 指纹（`Machine`、
+`TimeDateStamp`、`SizeOfImage`、代码段的 `VirtualSize`，启动时从内存读一次 PE 头，开销 8 KiB），
+和 Anomaly NTE Profile 的原文 SHA-256。Profile 哈希只能证明 Anomaly 的 profile 文件没变，
+证明不了 exe 没变（1.5.14 就是 exe 变了、profile 没变）。所以按三段判断：
 
-- 启动时读取 `anomaly.ue5.build` 的 `profile_hash`，只有命中 `kAcceptedProfileHashes`
-  里的已验证 hash 才打开 `version_gate`；
-- 门禁关闭时不创建 `GetViewPoint` / `CalcSceneViewInitOptions` 钩子，也不写任何游戏内存；
-  面板显示 `版本门禁`，相机保持游戏原样；
+- 指纹在已验证清单 `kVerifiedBuildFingerprints` 里 → 直接 `ready`，即使 profile 哈希不认识
+  （偏移是按 exe 验证的，profile 只是 Anomaly 的容器）；日志会写明 profile hash 未收录；
+- 指纹不认识、但 profile 哈希在 `kAcceptedProfileHashes` 里 → 也 `ready`，但打一条 WARNING，
+  面板的版本门禁显示 `ok-unverified`、诊断区新增的 `构建指纹` 行显示 `unverified`。这是
+  fail-open：相机照常接管，靠运行期的玩家链叉校验和车辆读取失败计数兜底；
+- 两边都不认识 → 维持 fail-closed：不装相机钩子、不写任何游戏内存，日志和面板同时打出
+  指纹与 profile 哈希两个值。
+
+门禁之外的兜底与安全边界：
+
 - 两个函数入口仍通过运行时 pattern 解析；pattern 不命中会按 2 秒窗口重试，仍失败则锁存并
   保持游戏相机；
 - Game tick 的玩家链与 Host 快照相差超过 1 cm 连续 3 次，视为偏移表失效，场景推进 fail-open；
@@ -682,7 +699,7 @@ vtable 槽双校验、`anomaly.ue5.names` 能按文本反查到 tag id、当前�
 names 服务的宿主仍然保留追车行为，只是 Z 不再循环。
 
 **2.5 兼容**：2.5 没有可选的 build service，因此游戏线程相机不启用，只保留游戏的原始相机。
-2.6+ 如果 build service 存在但 hash 不匹配，相机同样完全不接管。
+2.6+ 如果 build service 存在但 hash 不匹配、exe 指纹也不认识，相机同样完全不接管。
 
 这不是“任何未知版本都绝不会崩”的数学保证：如果游戏/Anomaly 更新后 profile hash 没有变化、
 但字段实际移动，或者 UE 对象在读取时被释放，原始内存访问仍可能触发 Windows access violation；
@@ -728,12 +745,14 @@ C++ `try/catch` 捕获不到这类异常。遇到新版本请先把新 hash 加�
 ## 发布
 
 `manifest.json`、`pluginmaster.json` 与 `plugin.cpp` 里的描述符必须一致，当前 ID 为
-`robineatcorn.nfs2015-chase-cam`，当前版本 `2.1.1`。ID 一旦发布就不应再变。
+`robineatcorn.nfs2015-chase-cam`，当前版本 `2.1.2`。ID 一旦发布就不应再变。
 
 发布门禁、离线/实机测试矩阵、产物哈希和回滚步骤记录在
+[RELEASE-CHECKLIST-2.1.2.md](RELEASE-CHECKLIST-2.1.2.md)。2.1.0 那一轮见
 [RELEASE-CHECKLIST-2.1.0.md](RELEASE-CHECKLIST-2.1.0.md)。2.1.0 的架构、E4b 数据、
 故障注入和 fail-open 结果见 [RELEASE-NOTES-2.1.0.md](RELEASE-NOTES-2.1.0.md)；
-2.1.1 的 3.1.2 适配证据见 [RELEASE-NOTES-2.1.1.md](RELEASE-NOTES-2.1.1.md)。
+2.1.1 的 3.1.2 适配证据见 [RELEASE-NOTES-2.1.1.md](RELEASE-NOTES-2.1.1.md)；
+2.1.2 的 1.5.14 适配与门禁改动见 [RELEASE-NOTES-2.1.2.md](RELEASE-NOTES-2.1.2.md)。
 
 1. 同步升版本：`manifest.json` 的 `version`、`pluginmaster.json` 的 `Version` 和 ZIP 文件名。
 2. 构建 Release 包，跑 `ctest`、`anomaly-plugin validate` 和 `anomaly-test-host`（见上一节）。
@@ -741,7 +760,7 @@ C++ `try/catch` 捕获不到这类异常。遇到新版本请先把新 hash 加�
 
    ```powershell
    Compress-Archive -Path .\build\package\robineatcorn.nfs2015-chase-cam\* `
-     -DestinationPath .\dist\Nfs2015ChaseCam-2.1.1.zip -Force
+     -DestinationPath .\dist\Nfs2015ChaseCam-2.1.2.zip -Force
    ```
 
    WSL 里用 `./build-mingw.sh --zip`，输出同名的 `dist/Nfs2015ChaseCam-<version>.zip`；
@@ -750,9 +769,9 @@ C++ `try/catch` 捕获不到这类异常。遇到新版本请先把新 hash 加�
 4. 先上传不可变的 Release 资源，确认下载链接直接返回 ZIP 而不是网页：
 
    ```sh
-   gh release create v2.1.1 dist/Nfs2015ChaseCam-2.1.1.zip \
-     --title "NFS 2015 Chase Cam 2.1.1" \
-     --notes-file RELEASE-NOTES-2.1.1.md
+   gh release create v2.1.2 dist/Nfs2015ChaseCam-2.1.2.zip \
+     --title "NFS 2015 Chase Cam 2.1.2" \
+     --notes-file RELEASE-NOTES-2.1.2.md
    ```
 
 5. 最后更新 `pluginmaster.json` 的 `Version` 与 `DownloadLinkInstall` / `DownloadLinkUpdate`，
